@@ -33,6 +33,7 @@ func proxyGroupsDagSort(groupsConfig []map[string]any) error {
 
 	// Step 1.1 build dependency graph
 	for _, mapping := range groupsConfig {
+		outboundgroup.SubnetMembers(mapping) // its default and rule targets, as members, load before it
 		option := &outboundgroup.GroupCommonOption{}
 		if err := decoder.Decode(mapping, option); err != nil {
 			return fmt.Errorf("ProxyGroup %s: %s", option.Name, err.Error())

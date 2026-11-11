@@ -34,11 +34,13 @@ func TestMatchNetwork(t *testing.T) {
 }
 
 func TestSubnetMembers(t *testing.T) {
-	got := subnetMembers(map[string]any{
+	config := map[string]any{
+		"type":    "subnet",
 		"default": "GIA",
 		"rules":   map[string]any{"SSID:A": "DIRECT", "SSID:B": "DIRECT", "SSID:C": "HOME"},
-	})
-	if !slices.Equal(got, []any{"GIA", "DIRECT", "HOME"}) {
+	}
+	SubnetMembers(config)
+	if got, _ := config["proxies"].([]any); !slices.Equal(got, []any{"GIA", "DIRECT", "HOME"}) {
 		t.Fatalf("members %v", got)
 	}
 }

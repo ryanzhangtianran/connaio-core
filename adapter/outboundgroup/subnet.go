@@ -54,8 +54,12 @@ func NewSubnet(option GroupCommonOption, opt SubnetOption, emptyFallback C.Proxy
 	}, nil
 }
 
-// subnetMembers is a subnet group's member list when it gives none: default, then every rule target.
-func subnetMembers(config map[string]any) []any {
+// SubnetMembers fills a subnet group's member list when it gives none: default, then every rule
+// target. The config's group sort calls it first, so a group these name loads before this one.
+func SubnetMembers(config map[string]any) {
+	if config["type"] != "subnet" || config["proxies"] != nil || config["use"] != nil {
+		return
+	}
 	members := []any{}
 	add := func(v any) {
 		if s, ok := v.(string); ok && s != "" && !slices.Contains(members, any(s)) {
@@ -67,7 +71,7 @@ func subnetMembers(config map[string]any) []any {
 	for _, k := range slices.Sorted(maps.Keys(rules)) {
 		add(rules[k])
 	}
-	return members
+	config["proxies"] = members
 }
 
 // Network is what subnet rules match on, also served as the controller's GET /network; empty

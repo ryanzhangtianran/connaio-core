@@ -50,9 +50,7 @@ type GroupCommonOption struct {
 func ParseProxyGroup(config map[string]any, proxyMap map[string]C.Proxy, providersMap map[string]P.ProxyProvider, AllProxies []string, AllProviders []string) (ProxyGroup, error) {
 	decoder := structure.NewDecoder(structure.Option{TagName: "group", WeaklyTypedInput: true})
 
-	if config["type"] == "subnet" && config["proxies"] == nil && config["use"] == nil {
-		config["proxies"] = subnetMembers(config)
-	}
+	SubnetMembers(config)
 	groupOption := GroupCommonOption{
 		Lazy: true,
 	}

@@ -147,3 +147,20 @@ func TestValidateDialerProxies(t *testing.T) {
 		})
 	}
 }
+
+// A subnet group naming another group (its default, a rule's target) sorts after it, whatever the
+// order the config lists them in: the group it names must be parsed first.
+func TestProxyGroupsDagSortSubnet(t *testing.T) {
+	for range 20 { // the sort walks a map: a wrong order shows up only sometimes
+		groups := []map[string]any{
+			{"name": "VPN-Group", "type": "subnet", "default": "VPN", "rules": map[string]any{"SSID:Home": "DIRECT"}},
+			{"name": "VPN", "type": "select", "proxies": []any{"REJECT"}},
+		}
+		if err := proxyGroupsDagSort(groups); err != nil {
+			t.Fatal(err)
+		}
+		if groups[0]["name"] != "VPN" {
+			t.Fatalf("order %v, %v", groups[0]["name"], groups[1]["name"])
+		}
+	}
+}
