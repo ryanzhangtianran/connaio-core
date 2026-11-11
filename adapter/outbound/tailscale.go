@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -114,12 +115,23 @@ func init() {
 	}
 }
 
+// machineName is the node's name when the config gives none: the computer's, as the Tailscale app
+// names it, not tsnet's default, this program's name (connaio-core). "" leaves that default.
+func machineName() string {
+	h, _ := os.Hostname()
+	h, _, _ = strings.Cut(h, ".") // Tianran-Mac-Mini.local
+	return h
+}
+
 func NewTailscale(option TailscaleOption) (*Tailscale, error) {
 	if _, err := buildTailscaleMaskedPrefs(option); err != nil {
 		return nil, err
 	}
 	if option.StateDir == "" {
 		option.StateDir = "tailscale"
+	}
+	if option.Hostname == "" {
+		option.Hostname = machineName()
 	}
 	option.StateDir = C.Path.Resolve(option.StateDir)
 	if !C.Path.IsSafePath(option.StateDir) {
