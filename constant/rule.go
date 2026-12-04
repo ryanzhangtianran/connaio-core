@@ -44,6 +44,7 @@ const (
 	ProcessAncestorPath
 	CaptureFilter
 	EasyConnectRule
+	RuijieRule
 	SystemDNS
 )
 
@@ -109,6 +110,8 @@ func (rt RuleType) String() string {
 		return "Match"
 	case EasyConnectRule:
 		return "EasyConnect"
+	case RuijieRule:
+		return "Ruijie"
 	case RuleSet:
 		return "RuleSet"
 	case Network:

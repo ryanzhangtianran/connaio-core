@@ -230,6 +230,13 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 			break
 		}
 		proxy, err = outbound.NewEasyConnect(*ecOption)
+	case "ruijie":
+		rjOption := &outbound.RuijieOption{BasicOption: basicOption}
+		err = decoder.Decode(mapping, rjOption)
+		if err != nil {
+			break
+		}
+		proxy, err = outbound.NewRuijie(*rjOption)
 	default:
 		return nil, fmt.Errorf("unsupport proxy type: %s", proxyType)
 	}

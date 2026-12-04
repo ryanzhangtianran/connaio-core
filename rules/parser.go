@@ -96,6 +96,8 @@ func ParseRule(tp, payload, target string, params []string, subRules map[string]
 		parsed, parseErr = RP.NewRuleSet(payload, target, isSrc, noResolve)
 	case "EASYCONNECT":
 		parsed = RC.NewEasyConnect(payload, target)
+	case "RUIJIE":
+		parsed = RC.NewRuijie(payload, target)
 	case "MATCH":
 		parsed = RC.NewMatch(target)
 		parseErr = nil

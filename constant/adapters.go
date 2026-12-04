@@ -57,6 +57,7 @@ const (
 	EasyTier
 	GostRelay
 	EasyConnect
+	Ruijie
 )
 
 const (
@@ -246,6 +247,8 @@ func (at AdapterType) String() string {
 		return "GostRelay"
 	case EasyConnect:
 		return "EasyConnect"
+	case Ruijie:
+		return "Ruijie"
 	case Relay:
 		return "Relay"
 	case Selector:

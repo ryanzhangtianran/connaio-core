@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"net"
+	"net/netip"
 	"os"
 	"os/user"
 	"path/filepath"
@@ -25,6 +26,7 @@ import (
 	"github.com/metacubex/mihomo/log"
 	"github.com/metacubex/mihomo/ntp"
 	"github.com/metacubex/mihomo/transport/easyconnect"
+	"github.com/metacubex/mihomo/transport/ruijie"
 	"github.com/metacubex/mihomo/tunnel"
 	"github.com/metacubex/mihomo/tunnel/statistic"
 
@@ -162,6 +164,26 @@ func router(isDebug bool, secret string, dohServer string, cors Cors) *chi.Mux {
 				return
 			}
 			if err := outbound.ReconnectEasyConnect(req.Name); err != nil {
+				render.Status(r, http.StatusNotFound)
+				render.JSON(w, r, newError(err.Error()))
+				return
+			}
+			render.NoContent(w, r)
+		})
+		r.Get("/ruijie", func(w http.ResponseWriter, r *http.Request) {
+			render.JSON(w, r, render.M{"tunnels": outbound.RuijieStatuses()})
+		})
+		r.Post("/ruijie/test", ruijieTest)
+		r.Post("/ruijie/reconnect", func(w http.ResponseWriter, r *http.Request) {
+			var req struct {
+				Name string `json:"name"`
+			}
+			if err := render.DecodeJSON(r.Body, &req); err != nil {
+				render.Status(r, http.StatusBadRequest)
+				render.JSON(w, r, newError(err.Error()))
+				return
+			}
+			if err := outbound.ReconnectRuijie(req.Name); err != nil {
 				render.Status(r, http.StatusNotFound)
 				render.JSON(w, r, newError(err.Error()))
 				return
@@ -661,4 +683,86 @@ func easyConnectTest(w http.ResponseWriter, r *http.Request) {
 	}
 	session.Close()
 	render.JSON(w, r, render.M{"address": session.Address.String(), "ranges": len(session.Routing.IP), "domains": len(session.Routing.Domains), "dns": session.Routing.DNS})
+}
+
+// ruijieTest tries a Ruijie SSL VPN login and DTLS tunnel negotiation without saving config,
+// reporting the assigned virtual address, endpoint, and DNS before logging out.
+func ruijieTest(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Server         string `json:"server"`
+		Port           int    `json:"port"`
+		Username       string `json:"username"`
+		Password       string `json:"password"`
+		Realm          string `json:"realm"`
+		HardwareID     string `json:"hardware-id"`
+		SkipCertVerify *bool  `json:"skip-cert-verify"`
+	}
+	if err := render.DecodeJSON(r.Body, &req); err != nil || req.Server == "" {
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, ErrBadRequest)
+		return
+	}
+	if req.Port == 0 {
+		req.Port = 443
+	}
+	for _, router := range ruijie.Routers() {
+		if rj, ok := router.(*outbound.Ruijie); ok && rj.Up(req.Server, req.Port, req.Username) {
+			st := rj.Status()
+			ranges := 0
+			var dnsServers []string
+			if st.Routing != nil {
+				ranges = len(st.Routing.IP)
+				dnsServers = st.Routing.DNS
+			}
+			render.JSON(w, r, render.M{
+				"address":  st.Address,
+				"netmask":  st.Netmask,
+				"endpoint": st.Endpoint,
+				"ranges":   ranges,
+				"dns":      dnsServers,
+			})
+			return
+		}
+	}
+	skipVerify := req.SkipCertVerify == nil || *req.SkipCertVerify
+	ctx, cancel := context.WithTimeout(r.Context(), time.Minute)
+	defer cancel()
+	gw, err := ruijie.NewGateway(ruijie.GatewayOption{
+		Host:           req.Server,
+		Port:           req.Port,
+		Realm:          req.Realm,
+		HardwareID:     req.HardwareID,
+		SkipCertVerify: skipVerify,
+		DialTCP: func(ctx context.Context, addr string) (net.Conn, error) {
+			return dialer.DialContext(ctx, "tcp", addr)
+		},
+		ListenUDP: func(ctx context.Context, endpoint netip.AddrPort) (net.PacketConn, error) {
+			return dialer.ListenPacket(ctx, "udp", "", endpoint)
+		},
+	})
+	if err != nil {
+		render.Status(r, http.StatusBadRequest)
+		render.JSON(w, r, newError(err.Error()))
+		return
+	}
+	session, err := ruijie.Open(ctx, gw, req.Username, req.Password)
+	if err != nil {
+		render.Status(r, http.StatusBadGateway)
+		render.JSON(w, r, newError(err.Error()))
+		return
+	}
+	netmask := ""
+	if session.Netmask.IsValid() {
+		netmask = session.Netmask.String()
+	}
+	resp := render.M{
+		"address":  session.Address.String(),
+		"netmask":  netmask,
+		"endpoint": session.Params.Endpoint.String(),
+		"lzo":      session.Params.Compression,
+		"ranges":   len(session.Routing.IP),
+		"dns":      session.Routing.DNS,
+	}
+	session.Close()
+	render.JSON(w, r, resp)
 }
