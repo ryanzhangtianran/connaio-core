@@ -829,6 +829,19 @@ func parseCapture(rawCfg *RawConfig, general *General, rules []C.Rule) ([]C.Rule
 	default:
 		return nil, fmt.Errorf("unknown capture.mode %q", raw.Mode)
 	}
+	// On Linux, include-uid / include-uid-range routes only those users through the TUN, while
+	// systemd-resolved is shared by every user: hijacking system DNS would hand fake IPs to users
+	// whose traffic never enters the TUN. Leave system DNS alone (unless dns-mode was explicitly
+	// configured) and sniff domains for the captured users instead.
+	if general.Tun.Enable && general.Tun.DNSMode == "" && (len(general.Tun.IncludeUID) > 0 || len(general.Tun.IncludeUIDRange) > 0) {
+		general.Tun.DNSHijack = nil
+		if !rawCfg.Sniffer.Enable {
+			rawCfg.Sniffer.Enable = true
+			if len(rawCfg.Sniffer.Sniff) == 0 && len(rawCfg.Sniffer.Sniffing) == 0 {
+				rawCfg.Sniffer.Sniff = processTunSniff
+			}
+		}
+	}
 	return rules, nil
 }
 

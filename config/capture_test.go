@@ -31,6 +31,29 @@ func TestParseCapture(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, g.Tun.Enable)
 
+	// Per-UID TUN must not hijack shared system DNS (systemd-resolved), and enables sniffing instead.
+	g = general()
+	g.Tun.IncludeUID = []uint32{1000}
+	g.Tun.DNSHijack = []string{"any:53"}
+	rc := &RawConfig{Capture: RawCapture{Mode: CaptureTun}}
+	_, err = parseCapture(rc, g, nil)
+	require.NoError(t, err)
+	require.True(t, g.Tun.Enable)
+	require.Nil(t, g.Tun.DNSHijack)
+	require.True(t, rc.Sniffer.Enable)
+	require.Equal(t, processTunSniff, rc.Sniffer.Sniff)
+
+	// Explicit dns-mode overrides the per-UID safeguard.
+	g = general()
+	g.Tun.IncludeUID = []uint32{1000}
+	g.Tun.DNSHijack = []string{"any:53"}
+	g.Tun.DNSMode = "hijack"
+	rc = &RawConfig{Capture: RawCapture{Mode: CaptureTun}}
+	_, err = parseCapture(rc, g, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{"any:53"}, g.Tun.DNSHijack)
+	require.False(t, rc.Sniffer.Enable)
+
 	g = general()
 	rules, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun, Processes: []string{"ghostty"}}}, g, nil)
 	require.NoError(t, err)

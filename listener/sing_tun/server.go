@@ -275,9 +275,10 @@ func New(options LC.Tun, tunnel C.Tunnel, additions ...inbound.Addition) (l *Lis
 	}
 
 	dnsMode := options.DNSMode
-	if dnsMode == "" && len(options.DNSHijack) == 0 {
-		// no dns-hijack (process-tun clears it) keeps the system's DNS where it is: otherwise auto-route
-		// points systemd-resolved (Linux) or the adapter (Windows) at the TUN, and every app gets fake IPs
+	if dnsMode == "" && (len(options.DNSHijack) == 0 || len(includeUID) > 0) {
+		// no dns-hijack (process-tun clears it) or per-UID routing keeps the system's DNS where it is:
+		// otherwise auto-route points systemd-resolved (Linux) or the adapter (Windows) at the TUN, and
+		// every app/user gets fake IPs even when their traffic never enters the TUN
 		dnsMode = tun.DNSModeDisabled
 	}
 	switch options.DNSMode {
