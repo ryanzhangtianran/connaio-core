@@ -155,6 +155,10 @@ func resolveSocketByNetlink(network string, ip netip.Addr, srcPort int) (uid uin
 		return 0, 0, err
 	}
 
+	return socketOwner(messages, ip, srcPort)
+}
+
+func socketOwner(messages []netlink.Message, ip netip.Addr, srcPort int) (uid uint32, inode uint32, err error) {
 	err = ErrNotFound
 	for _, msg := range messages {
 		if len(msg.Data) < inetDiagResponseSize {
@@ -162,6 +166,12 @@ func resolveSocketByNetlink(network string, ip netip.Addr, srcPort int) (uid uin
 		}
 
 		response := (*inetDiagResponse)(unsafe.Pointer(&msg.Data[0]))
+
+		// A TCP socket in TIME_WAIT can share the live connection's local
+		// address and port but has no process. Keep looking for a live owner.
+		if response.INode == 0 && runtime.GOOS == "linux" {
+			continue
+		}
 
 		// always set to allow fallback when check fails
 		uid, inode, err = response.UID, response.INode, nil
