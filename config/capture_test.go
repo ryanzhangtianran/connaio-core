@@ -21,13 +21,13 @@ func TestParseCapture(t *testing.T) {
 
 	g := general()
 	g.Tun.Enable = true
-	rules, err := parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureSystemProxy}}, g, nil)
+	rules, err := parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureSystemProxy}}, g, nil, nil)
 	require.NoError(t, err)
 	require.False(t, g.Tun.Enable)
 	require.Empty(t, rules)
 
 	g = general()
-	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureTun}}, g, nil)
+	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureTun}}, g, nil, nil)
 	require.NoError(t, err)
 	require.True(t, g.Tun.Enable)
 
@@ -36,7 +36,7 @@ func TestParseCapture(t *testing.T) {
 	g.Tun.IncludeUID = []uint32{1000}
 	g.Tun.DNSHijack = []string{"any:53"}
 	rc := &RawConfig{Capture: RawCapture{Mode: CaptureTun}}
-	_, err = parseCapture(rc, g, nil)
+	_, err = parseCapture(rc, g, nil, nil)
 	require.NoError(t, err)
 	require.True(t, g.Tun.Enable)
 	require.Nil(t, g.Tun.DNSHijack)
@@ -49,13 +49,13 @@ func TestParseCapture(t *testing.T) {
 	g.Tun.DNSHijack = []string{"any:53"}
 	g.Tun.DNSMode = "hijack"
 	rc = &RawConfig{Capture: RawCapture{Mode: CaptureTun}}
-	_, err = parseCapture(rc, g, nil)
+	_, err = parseCapture(rc, g, nil, nil)
 	require.NoError(t, err)
 	require.Equal(t, []string{"any:53"}, g.Tun.DNSHijack)
 	require.False(t, rc.Sniffer.Enable)
 
 	g = general()
-	rules, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun, Processes: []string{"ghostty"}}}, g, nil)
+	rules, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun, Processes: []string{"ghostty"}}}, g, nil, nil)
 	require.NoError(t, err)
 	require.True(t, g.Tun.Enable)
 	require.Len(t, rules, 1)
@@ -63,15 +63,15 @@ func TestParseCapture(t *testing.T) {
 
 	g = general()
 	g.MixedPort = 0
-	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureSystemProxy}}, g, nil)
+	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureSystemProxy}}, g, nil, nil)
 	require.Error(t, err)
-	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun}}, general(), nil)
+	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun}}, general(), nil, nil)
 	require.Error(t, err, "no processes")
 	g = general()
 	g.FindProcessMode = process.FindProcessOff
-	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun, Processes: []string{"ghostty"}}}, g, nil)
+	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: CaptureProcessTun, Processes: []string{"ghostty"}}}, g, nil, nil)
 	require.Error(t, err, "find-process-mode off")
-	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: "nope"}}, general(), nil)
+	_, err = parseCapture(&RawConfig{Capture: RawCapture{Mode: "nope"}}, general(), nil, nil)
 	require.Error(t, err)
 }
 

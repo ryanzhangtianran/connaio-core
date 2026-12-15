@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	C "github.com/metacubex/mihomo/constant"
+	P "github.com/metacubex/mihomo/constant/provider"
 )
 
 // ProcessAncestor matches when the connection's process or any of its ancestors has the given
@@ -54,6 +55,7 @@ type CaptureFilter struct {
 	Base
 	names     string
 	processes []*ProcessAncestor
+	provider  P.RuleProvider
 }
 
 func NewCaptureFilter(names []string) *CaptureFilter {
@@ -62,6 +64,19 @@ func NewCaptureFilter(names []string) *CaptureFilter {
 		f.processes = append(f.processes, &ProcessAncestor{pattern: name, ruleType: C.ProcessAncestor})
 	}
 	return f
+}
+
+// NewCaptureRuleSet keeps the capture gate ahead of global mode and temporary rules.
+// A match allows normal routing. Only unmatched TUN connections bypass it.
+func NewCaptureRuleSet(p P.RuleProvider) *CaptureFilter {
+	return &CaptureFilter{names: p.Name(), provider: p}
+}
+
+func (f *CaptureFilter) ProviderNames() []string {
+	if f.provider != nil {
+		return []string{f.provider.Name()}
+	}
+	return nil
 }
 
 func (f *CaptureFilter) Payload() string      { return f.names }
@@ -74,6 +89,11 @@ func (f *CaptureFilter) Match(metadata *C.Metadata, helper C.RuleMatchHelper) (b
 	}
 	if helper.FindProcess != nil {
 		helper.FindProcess()
+	}
+	if f.provider != nil {
+		// Process lookup has already populated the entire chain.
+		helper.FindProcess = nil
+		return !f.provider.Match(metadata, helper), "DIRECT"
 	}
 	chain := processChain(metadata)
 	for _, pa := range f.processes {

@@ -736,7 +736,7 @@ func ParseRawConfig(rawCfg *RawConfig) (*Config, error) {
 		return nil, err
 	}
 
-	config.Rules, err = parseCapture(rawCfg, config.General, config.Rules)
+	config.Rules, err = parseCapture(rawCfg, config.General, config.Rules, config.RuleProviders)
 	if err != nil {
 		return nil, err
 	}
@@ -794,10 +794,11 @@ var processTunSniff = map[string]RawSniffingConfig{
 type RawCapture struct {
 	Mode      string   `yaml:"mode" json:"mode"`
 	Processes []string `yaml:"processes" json:"processes,omitempty"`
+	RuleSet   string   `yaml:"rule-set" json:"rule-set,omitempty"`
 }
 
 // parseCapture applies capture.mode on top of the tun section, sniffer and rules; it runs before parseSniffer.
-func parseCapture(rawCfg *RawConfig, general *General, rules []C.Rule) ([]C.Rule, error) {
+func parseCapture(rawCfg *RawConfig, general *General, rules []C.Rule, providers map[string]P.RuleProvider) ([]C.Rule, error) {
 	raw := rawCfg.Capture
 	switch raw.Mode {
 	case "":
@@ -809,8 +810,21 @@ func parseCapture(rawCfg *RawConfig, general *General, rules []C.Rule) ([]C.Rule
 	case CaptureTun:
 		general.Tun.Enable = true
 	case CaptureProcessTun:
-		if len(raw.Processes) == 0 {
-			return nil, errors.New("capture.mode process-tun needs capture.processes")
+		var filter *RC.CaptureFilter
+		switch {
+		case raw.RuleSet != "":
+			if len(raw.Processes) != 0 {
+				return nil, errors.New("set only one of capture.processes and capture.rule-set")
+			}
+			p := providers[raw.RuleSet]
+			if p == nil || p.Behavior() != P.Classical {
+				return nil, fmt.Errorf("capture.rule-set %q needs a classical rule provider", raw.RuleSet)
+			}
+			filter = RC.NewCaptureRuleSet(p)
+		case len(raw.Processes) > 0:
+			filter = RC.NewCaptureFilter(raw.Processes)
+		default:
+			return nil, errors.New("capture.mode process-tun needs capture.processes or capture.rule-set")
 		}
 		if general.FindProcessMode == process.FindProcessOff {
 			return nil, errors.New("capture.mode process-tun needs find-process-mode other than off")
@@ -825,7 +839,7 @@ func parseCapture(rawCfg *RawConfig, general *General, rules []C.Rule) ([]C.Rule
 				rawCfg.Sniffer.Sniff = processTunSniff
 			}
 		}
-		rules = append([]C.Rule{RC.NewCaptureFilter(raw.Processes)}, rules...)
+		rules = append([]C.Rule{filter}, rules...)
 	default:
 		return nil, fmt.Errorf("unknown capture.mode %q", raw.Mode)
 	}

@@ -275,7 +275,9 @@ func (r *Ruijie) waiting() bool {
 	if r.kicked {
 		return true
 	}
-	if r.lastError == nil {
+	// Only the failed wake probe skips backoff. A failed login below still
+	// gets the usual delay, including the longer pause for a refusal.
+	if r.lastError == nil || errors.Is(r.lastError, ruijie.ErrWakeProbe) {
 		return false
 	}
 	var refused *ruijie.RefusedError
@@ -380,6 +382,13 @@ func (r *Ruijie) login() (*ruijie.Session, ipStack, error) {
 		return nil, nil, E.Cause(err, "create stack")
 	}
 	session.Start(stack)
+	name := r.Name()
+	session.OnWakeFailure(func() {
+		// Reloads can transfer the live session to another outbound.
+		if current, ok := ruijie.LookupRouter(name).(*Ruijie); ok {
+			current.kick()
+		}
+	})
 	log.Infoln("[Ruijie](%s) tunnel up: address %s, endpoint %s, %d routes, lzo %t, DNS %v",
 		r.Name(), session.Address, session.Params.Endpoint, len(session.Routing.IP), session.Params.Compression, session.Routing.DNS)
 	return session, stack, nil

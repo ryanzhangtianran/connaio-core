@@ -575,16 +575,67 @@ func (s *Session) sendLoop() {
 	}
 }
 
+// ErrWakeProbe marks a failed post-suspend health check on an established tunnel.
+var ErrWakeProbe = errors.New("tunnel unresponsive after wake")
+
+// OnWakeFailure lets the active outbound reconnect even when idle.
+func (s *Session) OnWakeFailure(reconnect func()) {
+	context.AfterFunc(s.ctx, func() {
+		if errors.Is(s.Failed(), ErrWakeProbe) {
+			reconnect()
+		}
+	})
+}
+
+type heartbeatState struct {
+	lastWall, lastPing time.Time
+	probeStart         time.Time
+	probeFrames        uint64
+}
+
+// tick runs under s.mu. On macOS the monotonic clock can stop during sleep,
+// so compare wall times for suspend detection and use elapsed time for retries.
+func (h *heartbeatState) tick(s *Session, now time.Time) (bool, error) {
+	wall := now.Round(0)
+	woke := s.cfgDone && !h.lastWall.IsZero() && wall.Sub(h.lastWall) >= 5*time.Second
+	h.lastWall = wall
+	if woke {
+		h.probeStart, h.probeFrames = now, s.receivedFrames
+	}
+	interval := s.heartbeatInterval
+	if !h.probeStart.IsZero() {
+		switch {
+		case s.receivedFrames != h.probeFrames:
+			// Traffic also proves liveness when the gateway delays its heartbeat.
+			h.probeStart = time.Time{}
+			s.lastRecv = now
+		case now.Sub(h.probeStart) >= 8*time.Second:
+			return false, ErrWakeProbe
+		default:
+			interval = min(interval, 2*time.Second)
+		}
+	} else if now.Sub(s.lastRecv) > s.heartbeatHold+10*time.Second && s.receivedFrames == s.receivedAtPing {
+		return false, errors.New("heartbeat timed out")
+	}
+	if !woke && now.Sub(h.lastPing) < interval {
+		return false, nil
+	}
+	h.lastPing = now
+	s.receivedAtPing = s.receivedFrames
+	return true, nil
+}
+
 func (s *Session) maintainLoop() {
 	ticker := time.NewTicker(250 * time.Millisecond)
 	defer ticker.Stop()
 
-	var lastPing time.Time // zero value triggers the initial heartbeat immediately
+	var heartbeat heartbeatState
 	for {
 		select {
 		case <-s.ctx.Done():
 			return
-		case now := <-ticker.C:
+		case <-ticker.C:
+			now := time.Now() // a queued tick may predate sleep
 			var (
 				retries [][]byte
 				ping    []byte
@@ -602,10 +653,11 @@ func (s *Session) maintainLoop() {
 					retries = append(retries, p.frame)
 				}
 			}
-			if failure == nil && now.Sub(s.lastRecv) > s.heartbeatHold+10*time.Second && s.receivedFrames == s.receivedAtPing {
-				failure = errors.New("heartbeat timed out")
+			var sendPing bool
+			if failure == nil {
+				sendPing, failure = heartbeat.tick(s, now)
 			}
-			if failure == nil && now.Sub(lastPing) >= s.heartbeatInterval {
+			if sendPing {
 				holdSecs := uint16(s.heartbeatHold / time.Second)
 				intvSecs := uint16(s.heartbeatInterval / time.Second)
 				if s.ExtendedHeartbeat {
@@ -617,8 +669,6 @@ func (s *Session) maintainLoop() {
 				}
 				binary.BigEndian.PutUint16(ping[1:3], holdSecs)
 				binary.BigEndian.PutUint16(ping[3:5], intvSecs)
-				s.receivedAtPing = s.receivedFrames
-				lastPing = now
 			}
 			s.mu.Unlock()
 
@@ -634,6 +684,9 @@ func (s *Session) maintainLoop() {
 			}
 			if ping != nil {
 				if err := s.writeFrame(ping); err != nil {
+					if !heartbeat.probeStart.IsZero() {
+						err = fmt.Errorf("%w: %w", ErrWakeProbe, err)
+					}
 					s.fail(err)
 					return
 				}

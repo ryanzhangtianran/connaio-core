@@ -53,3 +53,19 @@ func TestRuijieCloseReasonAcrossReload(t *testing.T) {
 		t.Fatal("stale reason after manual reconnect")
 	}
 }
+
+func TestRuijieWakeRetry(t *testing.T) {
+	r := &Ruijie{lastTry: time.Now(), lastError: fmt.Errorf("tunnel lost: %w", ruijie.ErrWakeProbe)}
+	if r.waiting() {
+		t.Fatal("wake probe should allow immediate reconnect")
+	}
+	r.kicked = true
+	if !r.waiting() {
+		t.Fatal("wake bypassed gateway pause")
+	}
+	r.kicked = false
+	r.lastError = errors.New("login failed")
+	if !r.waiting() {
+		t.Fatal("failed login should still back off")
+	}
+}
