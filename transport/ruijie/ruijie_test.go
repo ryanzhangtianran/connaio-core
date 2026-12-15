@@ -363,6 +363,8 @@ func TestDTLS0xC028AndSessionEndToEnd(t *testing.T) {
 	defer httpSrv.Close()
 
 	// Mock Ruijie DTLS server goroutine.
+	clientDone := make(chan struct{})
+	defer close(clientDone)
 	srvErr := make(chan error, 1)
 	go func() {
 		conn, err := ln.Accept()
@@ -449,8 +451,10 @@ func TestDTLS0xC028AndSessionEndToEnd(t *testing.T) {
 				}
 				// Then send frameClose to verify ErrSessionEnded propagation.
 				_ = gotPing
-				_ = writeLZO([]byte{frameClose, 3})
-				srvErr <- nil
+				srvErr <- writeLZO([]byte{frameClose, 3})
+				// Keep DTLS open until the client has read the application close
+				// frame. Otherwise a transport close alert can win the race.
+				<-clientDone
 				return
 			}
 		}
