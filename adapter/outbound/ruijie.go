@@ -54,6 +54,7 @@ type RuijieOption struct {
 	Password       string   `proxy:"password"`
 	Realm          string   `proxy:"realm,omitempty"`
 	HardwareID     string   `proxy:"hardware-id,omitempty"`
+	MTU            int      `proxy:"mtu,omitempty"`
 	SkipCertVerify *bool    `proxy:"skip-cert-verify,omitempty"`
 	UDP            bool     `proxy:"udp,omitempty"`
 	SkipRoutes     []string `proxy:"skip-routes,omitempty"`
@@ -89,6 +90,12 @@ func NewRuijie(option RuijieOption) (*Ruijie, error) {
 	}
 	if option.Port == 0 {
 		option.Port = 443
+	}
+	if option.MTU == 0 {
+		option.MTU = ruijie.MTU
+	}
+	if option.MTU < 68 || option.MTU > ruijie.MaxMTU {
+		return nil, fmt.Errorf("ruijie mtu must be between 68 and %d", ruijie.MaxMTU)
 	}
 	outbound := &Ruijie{
 		Base: NewBase(BaseOption{
@@ -215,15 +222,18 @@ func (r *Ruijie) handOver(to *Ruijie) {
 		}
 		to.mu.Unlock()
 	}
+	// Keep gateway history across MTU changes, but never transfer a stack
+	// (including one still being created) with a different packet size.
+	reuse := same && r.option.MTU == to.option.MTU
 	switch {
-	case same && r.session != nil && r.session.Failed() == nil:
+	case reuse && r.session != nil && r.session.Failed() == nil:
 		to.mu.Lock()
 		to.session, to.stack = r.session, r.stack
 		to.resolver = to.newResolver(r.session.Routing.DNS)
 		to.mu.Unlock()
 		r.session, r.stack, r.resolver, r.routing = nil, nil, nil, nil
 		return
-	case same && r.connecting:
+	case reuse && r.connecting:
 		to.mu.Lock()
 		to.connecting, to.done = true, r.done
 		to.mu.Unlock()
@@ -373,7 +383,7 @@ func (r *Ruijie) login() (*ruijie.Session, ipStack, error) {
 		return nil, nil, E.Cause(err, "login")
 	}
 
-	stack, err := newIPStack(IPStackOption{Mode: ipStackAuto}, []netip.Prefix{netip.PrefixFrom(session.Address, 32)}, ruijie.MTU)
+	stack, err := newIPStack(IPStackOption{Mode: ipStackAuto}, []netip.Prefix{netip.PrefixFrom(session.Address, 32)}, uint32(r.option.MTU))
 	if err == nil {
 		err = stack.Start()
 	}
@@ -389,8 +399,8 @@ func (r *Ruijie) login() (*ruijie.Session, ipStack, error) {
 			current.kick()
 		}
 	})
-	log.Infoln("[Ruijie](%s) tunnel up: address %s, endpoint %s, %d routes, lzo %t, DNS %v",
-		r.Name(), session.Address, session.Params.Endpoint, len(session.Routing.IP), session.Params.Compression, session.Routing.DNS)
+	log.Infoln("[Ruijie](%s) tunnel up: address %s, endpoint %s, %d routes, mtu %d, lzo %t, DNS %v",
+		r.Name(), session.Address, session.Params.Endpoint, len(session.Routing.IP), r.option.MTU, session.Params.Compression, session.Routing.DNS)
 	return session, stack, nil
 }
 

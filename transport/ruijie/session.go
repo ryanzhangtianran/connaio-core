@@ -28,8 +28,12 @@ func sessionEndError(payload []byte) error {
 	return &SessionEndError{Reason: payload[0]}
 }
 
-// MTU is the default tunnel MTU for the userspace IP stack.
-const MTU = 1400
+// MTU leaves room for the Ruijie tag, DTLS AES-CBC/SHA384 and UDP/IPv4
+// headers on a 1500-byte path (1497 bytes on the wire without compression).
+const MTU = 1380
+
+// MaxMTU is the capacity of each outgoing IPv4 packet buffer.
+const MaxMTU = 4096
 
 // Link matches the packet interface of mihomo's userspace IP stacks (mipstack / gVisor).
 type Link interface {
@@ -546,7 +550,7 @@ func (s *Session) sendLoop() {
 	// Reserve 1 byte at offset 0 for the frameIPv4 tag so we avoid an extra copy per packet.
 	buffers := make([][]byte, batch)
 	for i := range buffers {
-		buffers[i] = make([]byte, 1+4096)
+		buffers[i] = make([]byte, 1+MaxMTU)
 		buffers[i][0] = frameIPv4
 	}
 	sizes := make([]int, batch)

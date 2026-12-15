@@ -231,6 +231,10 @@ func ParseProxy(mapping map[string]any, options ...ProxyOption) (C.Proxy, error)
 		}
 		proxy, err = outbound.NewEasyConnect(*ecOption)
 	case "ruijie":
+		// The weak decoder would silently truncate a fractional YAML/JSON MTU.
+		if mtu, ok := mapping["mtu"].(float64); ok && mtu != float64(int(mtu)) {
+			return nil, fmt.Errorf("ruijie mtu must be an integer")
+		}
 		rjOption := &outbound.RuijieOption{BasicOption: basicOption}
 		err = decoder.Decode(mapping, rjOption)
 		if err != nil {
