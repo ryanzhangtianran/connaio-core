@@ -176,22 +176,12 @@ func TestCookieHook(t *testing.T) {
 }
 
 func TestGatewayLoginV2AndLogout(t *testing.T) {
-	sid := bytes.Repeat([]byte{0x11}, 32)
-	secret := bytes.Repeat([]byte{0x22}, 16)
-	var rawParam []byte
-	rawParam = append(rawParam, buildTLV(1, []byte("10.0.0.1"))...)
-	rawParam = append(rawParam, buildTLV(2, []byte("8445"))...)
-	rawParam = append(rawParam, buildTLV(3, sid)...)
-	rawParam = append(rawParam, buildTLV(4, []byte("180"))...)
-	rawParam = append(rawParam, buildTLV(5, []byte("0"))...)
-	rawParam = append(rawParam, buildTLV(6, secret)...)
-	rawParam = append(rawParam, buildTLV(7, []byte("dtls1.0;dtls1.2"))...)
-	b64Param := base64.StdEncoding.EncodeToString(rawParam)
+	b64Param := testPortalParams(0x11)
 
 	var (
-		mu         sync.Mutex
-		loggedOut  bool
-		logoutArg  string
+		mu        sync.Mutex
+		loggedOut bool
+		logoutArg string
 	)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -335,7 +325,7 @@ func TestDTLS0xC028AndSessionEndToEnd(t *testing.T) {
 	udpAddr := &net.UDPAddr{IP: net.ParseIP("127.0.0.1"), Port: 0}
 	ln, err := dtls.Listen("udp4", udpAddr, &dtls.Config{
 		Certificates:            []tls.Certificate{cert},
-		InsecureSkipVerifyHello: true, // standard Pion server checks raw cookie echo, not Ruijie's HMAC-SHA1 cookie
+		InsecureSkipVerifyHello: true,                   // standard Pion server checks raw cookie echo, not Ruijie's HMAC-SHA1 cookie
 		CipherSuites:            []dtls.CipherSuiteID{}, // empty built-ins -> force our custom 0xc028 suite
 		CustomCipherSuites: func() []dtls.CipherSuite {
 			return []dtls.CipherSuite{&ecdheRSAAES256CBCSHA384{}}
@@ -531,5 +521,103 @@ func TestDTLS0xC028AndSessionEndToEnd(t *testing.T) {
 	}
 	if err := <-srvErr; err != nil {
 		t.Fatalf("mock DTLS server error: %v", err)
+	}
+}
+
+func testPortalParams(id byte) string {
+	sid := bytes.Repeat([]byte{id}, 32)
+	secret := bytes.Repeat([]byte{0x22}, 16)
+	var rawParam []byte
+	rawParam = append(rawParam, buildTLV(1, []byte("10.0.0.1"))...)
+	rawParam = append(rawParam, buildTLV(2, []byte("8445"))...)
+	rawParam = append(rawParam, buildTLV(3, sid)...)
+	rawParam = append(rawParam, buildTLV(4, []byte("180"))...)
+	rawParam = append(rawParam, buildTLV(5, []byte("0"))...)
+	rawParam = append(rawParam, buildTLV(6, secret)...)
+	rawParam = append(rawParam, buildTLV(7, []byte("dtls1.0;dtls1.2"))...)
+	return base64.StdEncoding.EncodeToString(rawParam)
+
+}
+
+func TestGatewayAccountIsolation(t *testing.T) {
+	// Both clients use the same loopback IP, gateway and default empty hardware ID.
+	// Keep both signed in, then close just the first session and verify the second.
+	var mu sync.Mutex
+	active := map[string]string{}
+	issued := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.URL.Path == "/" {
+			issued++
+			http.SetCookie(w, &http.Cookie{Name: "rjsslvpnSID", Value: strconv.Itoa(issued), Path: "/"})
+			http.SetCookie(w, &http.Cookie{Name: "s_funcset1", Value: "111", Path: "/"})
+			w.Write([]byte(`{"update":{"success":true}}`))
+			return
+		}
+		cookie, err := r.Cookie("rjsslvpnSID")
+		if err != nil {
+			t.Error(err)
+			w.WriteHeader(400)
+			return
+		}
+		switch r.URL.Path {
+		case "/sslvpn/action/loginv2":
+			var req struct {
+				Uname string
+				Hid   string
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Hid != "" || active[cookie.Value] != "" {
+				t.Error("unexpected shared session")
+				w.WriteHeader(400)
+				return
+			}
+			active[cookie.Value] = req.Uname
+			w.Write([]byte(`{"code":0,"data":{"iptunParam":"` + testPortalParams(byte(issued)) + `"}}`))
+		case "/sslvpn/action/logout":
+			delete(active, cookie.Value)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer srv.Close()
+	host, p, _ := net.SplitHostPort(srv.Listener.Addr().String())
+	port, _ := strconv.Atoi(p)
+	login := func(name string) *Gateway {
+		gw, err := NewGateway(GatewayOption{Host: host, Port: port, SkipCertVerify: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := gw.Login(t.Context(), name, "test-only"); err != nil {
+			t.Fatal(err)
+		}
+		return gw
+	}
+	check := func(want int) {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		if len(active) != want || (want == 2 && active["1"] != "alice") || (want > 0 && active["2"] != "bob") {
+			t.Fatalf("unexpected mock sessions: %v", active)
+		}
+	}
+	a, b := login("alice"), login("bob")
+	check(2)
+	a.Logout()
+	check(1)
+	b.Logout()
+	check(0)
+}
+
+func TestSessionEndReason(t *testing.T) {
+	if sessionEndError(nil) != ErrSessionEnded {
+		t.Fatal("missing reason must not become zero")
+	}
+	for _, code := range []byte{0, 3, 137} {
+		err := sessionEndError([]byte{code})
+		var end *SessionEndError
+		if !errors.Is(err, ErrSessionEnded) || !errors.As(err, &end) || end.Reason != code {
+			t.Fatalf("lost reason %d: %v", code, err)
+		}
 	}
 }

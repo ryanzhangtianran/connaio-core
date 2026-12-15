@@ -42,6 +42,7 @@ type Ruijie struct {
 	lastTry    time.Time
 	kicks      []time.Time
 	kicked     bool
+	lastReason *int
 }
 
 type RuijieOption struct {
@@ -69,16 +70,17 @@ func (o RuijieOption) key() string {
 
 // RuijieStatus is what the REST API reports for one Ruijie outbound.
 type RuijieStatus struct {
-	Name     string          `json:"name"`
-	State    string          `json:"state"` // up, connecting, down
-	Error    string          `json:"error,omitempty"`
-	Kicked   bool            `json:"kicked,omitempty"`
-	Address  string          `json:"address,omitempty"`
-	Netmask  string          `json:"netmask,omitempty"`
-	Endpoint string          `json:"endpoint,omitempty"`
-	Routing  *ruijie.Routing `json:"routing,omitempty"`
-	Kicks    int             `json:"kicks,omitempty"`
-	LastKick time.Time       `json:"lastKick,omitzero"`
+	Name       string          `json:"name"`
+	State      string          `json:"state"` // up, connecting, down
+	Error      string          `json:"error,omitempty"`
+	Kicked     bool            `json:"kicked,omitempty"`
+	Address    string          `json:"address,omitempty"`
+	Netmask    string          `json:"netmask,omitempty"`
+	Endpoint   string          `json:"endpoint,omitempty"`
+	Routing    *ruijie.Routing `json:"routing,omitempty"`
+	Kicks      int             `json:"kicks,omitempty"`
+	LastKick   time.Time       `json:"lastKick,omitzero"`
+	LastReason *int            `json:"lastReason,omitempty"`
 }
 
 func NewRuijie(option RuijieOption) (*Ruijie, error) {
@@ -170,21 +172,29 @@ func ReconnectRuijie(name string) error {
 	return nil
 }
 
+var errRuijiePaused = errors.New("gateway repeatedly ended the session; automatic reconnect paused")
+
 func (r *Ruijie) noteLost(err error) {
 	if !errors.Is(err, ruijie.ErrSessionEnded) {
 		return
 	}
+	r.lastReason = nil
+	var end *ruijie.SessionEndError
+	if errors.As(err, &end) {
+		reason := int(end.Reason)
+		r.lastReason = &reason
+	}
 	now := time.Now()
 	r.kicks = append(slices.DeleteFunc(r.kicks, func(t time.Time) bool { return now.Sub(t) > kickWindow }), now)
 	if len(r.kicks) >= kickLimit {
-		r.kicked, r.lastError = true, errKicked
-		log.Warnln("[Ruijie](%s) the gateway ended the session %d times in %s: the account is probably signed in elsewhere; not logging in again until reconnected", r.Name(), len(r.kicks), kickWindow)
+		r.kicked, r.lastError = true, errRuijiePaused
+		log.Warnln("[Ruijie](%s) the gateway ended the session %d times in %s: automatic reconnect paused", r.Name(), len(r.kicks), kickWindow)
 	}
 }
 
 func (r *Ruijie) Reconnect() {
 	r.mu.Lock()
-	r.kicked, r.kicks, r.lastError = false, nil, nil
+	r.kicked, r.kicks, r.lastError, r.lastReason = false, nil, nil, nil
 	if !r.connecting {
 		r.teardown()
 	}
@@ -199,7 +209,7 @@ func (r *Ruijie) handOver(to *Ruijie) {
 	same := r.option.key() == to.option.key()
 	if same {
 		to.mu.Lock()
-		to.kicks, to.kicked = r.kicks, r.kicked
+		to.kicks, to.kicked, to.lastReason = r.kicks, r.kicked, r.lastReason
 		if r.kicked {
 			to.lastError, to.lastTry = r.lastError, r.lastTry
 		}
@@ -434,6 +444,12 @@ func (r *Ruijie) Status() RuijieStatus {
 	for _, t := range r.kicks {
 		if time.Since(t) <= kickWindow {
 			s.Kicks, s.LastKick = s.Kicks+1, t
+		}
+	}
+	if s.Kicked || s.Kicks > 0 {
+		s.LastReason = r.lastReason
+		if len(r.kicks) > 0 {
+			s.LastKick = r.kicks[len(r.kicks)-1]
 		}
 	}
 	switch {

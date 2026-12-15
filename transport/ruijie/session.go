@@ -12,6 +12,22 @@ import (
 	"time"
 )
 
+// SessionEndError carries the gateway's raw close byte. Its meaning depends on
+// the gateway; a close frame alone is not evidence of a second login.
+type SessionEndError struct{ Reason byte }
+
+func (e *SessionEndError) Error() string {
+	return fmt.Sprintf("%v (reason %d)", ErrSessionEnded, e.Reason)
+}
+func (e *SessionEndError) Unwrap() error { return ErrSessionEnded }
+
+func sessionEndError(payload []byte) error {
+	if len(payload) == 0 {
+		return ErrSessionEnded
+	}
+	return &SessionEndError{Reason: payload[0]}
+}
+
 // MTU is the default tunnel MTU for the userspace IP stack.
 const MTU = 1400
 
@@ -392,11 +408,7 @@ func (s *Session) readLoop() {
 			}
 
 		case frameClose:
-			reason := byte(0)
-			if len(data) > 1 {
-				reason = data[1]
-			}
-			s.fail(fmt.Errorf("%w (reason %d)", ErrSessionEnded, reason))
+			s.fail(sessionEndError(data[1:]))
 			return
 
 		default:

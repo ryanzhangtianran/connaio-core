@@ -36,3 +36,20 @@ func TestRuijieKicked(t *testing.T) {
 		t.Fatal("Reconnect left the pause")
 	}
 }
+
+func TestRuijieCloseReasonAcrossReload(t *testing.T) {
+	r := &Ruijie{Base: &Base{name: "test"}, closed: true}
+	for _, code := range []byte{3, 137, 137} {
+		r.noteLost(fmt.Errorf("wrapped: %w", &ruijie.SessionEndError{Reason: code}))
+	}
+	next := &Ruijie{Base: &Base{name: "test"}, closed: true}
+	r.handOver(next)
+	st := next.Status()
+	if !st.Kicked || st.LastReason == nil || *st.LastReason != 137 || st.Kicks != 3 || st.Error != errRuijiePaused.Error() {
+		t.Fatalf("incorrect pause: %+v", st)
+	}
+	next.Reconnect()
+	if next.Status().LastReason != nil {
+		t.Fatal("stale reason after manual reconnect")
+	}
+}
